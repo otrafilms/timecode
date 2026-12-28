@@ -11,10 +11,11 @@ body.dim{--p:#9a9a9a}body.dark{--p:#4d4d4d}
 canvas{width:min(92vw,72vh);height:min(92vw,72vh);image-rendering:pixelated}
 #t{font-size:min(15vw,11vh);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1}
 #s{font-size:13px;color:#333;text-align:center;padding:0 20px;line-height:1.4}
+#b{margin:14px auto 0;display:block;font:600 16px -apple-system,system-ui,sans-serif;color:#000;background:transparent;border:2px solid #000;border-radius:22px;padding:10px 20px}
 @media (orientation:landscape){body{flex-direction:row;gap:4vw}canvas{width:min(88vh,55vw);height:min(88vh,55vw)}#t{font-size:7.5vw}#s{max-width:36vw}}
 </style></head><body>
 <canvas id="c" width="29" height="29" role="img" aria-label="Running timecode for the camera"></canvas>
-<div><div id="t">00:00:00.0</div><p id="s">Film this for 5 seconds with every camera.<br>Tap to dim it if it looks blown out.<br><span id="o"></span></p></div>
+<div><div id="t">00:00:00.0</div><p id="s">Film this for 5 seconds with every camera.<br>Tap to dim it if it looks blown out.<br><span id="o"></span></p><button id="b">Play beeps for sound recorders</button></div>
 <script>
 // QR code, version 1, level Q, digits only: the smallest there is, so its squares are as big as they can be.
 function qr(digits){
@@ -47,6 +48,31 @@ function qr(digits){
   return m}
 // 7042, the phone's time in milliseconds, and two digits that catch a misreading.
 function code(ms){var s=String(ms);while(s.length<13)s="0"+s;var r=0;for(var i=0;i<13;i++)r=(r*10+ +s[i])%97;return"7042"+s+(r<10?"0":"")+r}
+// The time as sound: a sweep that marks the start of second t (since 1970), then ten tones holding the time and its check bits.
+function beep(t,rate){
+  var v=t-1767225600,bits=[],i,j;for(i=29;i>=0;i--)bits.push(Math.floor(v/Math.pow(2,i))%2);
+  var w=bits.concat([0,0,0,0,0,0,0,0,0,0]),g=[1,1,0,0,0,1,1,0,0,1,1];for(i=0;i<30;i++)if(w[i])for(j=0;j<11;j++)w[i+j]^=g[j];
+  bits=bits.concat(w.slice(30));
+  var x=new Float32Array(Math.ceil(.96*rate)),n,q;
+  for(n=0;n<.2*rate;n++){q=n/rate;x[n]=Math.min(1,Math.min(q,.2-q)/.01)*Math.sin(2*Math.PI*(1200*q+9000*q*q))}
+  for(i=0;i<10;i++){var k=bits[4*i]*8+bits[4*i+1]*4+bits[4*i+2]*2+bits[4*i+3],f=1500+200*k+(i%2?100:0),a=Math.round((.24+.07*i)*rate);
+    for(n=0;n<.06*rate;n++){q=n/rate;x[a+n]=Math.max(0,Math.min(1,Math.min(q,.06-q)/.005))*Math.sin(2*Math.PI*f*q)}}
+  return x}
+if(typeof document!=="undefined"){(function(){
+  var b=document.getElementById("b"),ctx=null,busy=false,say=b.textContent;
+  b.addEventListener("click",function(e){e.stopPropagation();if(busy)return;busy=true;
+    try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(x){}   // heard with the ring switch on silent too
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+    ctx.resume().then(function(){setTimeout(function(){
+      // When a sound asked for now leaves the speaker, by the phone's clock.
+      var late=(ctx.outputLatency||ctx.baseLatency||0),wall=Date.now()/1000,now=ctx.currentTime,s=ctx.getOutputTimestamp?ctx.getOutputTimestamp():null;
+      if(s&&s.contextTime>0&&s.performanceTime>0){var d=now-(s.contextTime+(performance.now()-s.performanceTime)/1000);if(d>=0&&d<.5)late=d}
+      var t=Math.ceil(wall+.6),last=0;
+      for(var i=0;i<4;i++){var x=beep(t+2*i,ctx.sampleRate),buf=ctx.createBuffer(1,x.length,ctx.sampleRate);buf.getChannelData(0).set(x);
+        var n=ctx.createBufferSource();n.buffer=buf;n.connect(ctx.destination);last=now+(t+2*i-wall)-late;n.start(Math.max(0,last))}
+      b.textContent="Playing: volume up, hold it near the mics";
+      setTimeout(function(){busy=false;b.textContent=say},(last-now+1.2)*1000)},250)}).catch(function(){busy=false;b.textContent=say})});
+})()}
 if(typeof document!=="undefined"){(function(){
   var c=document.getElementById("c").getContext("2d"),t=document.getElementById("t"),last=0,two=function(n){return(n<10?"0":"")+n};
   function draw(){var now=Math.floor(Date.now()/100)*100;if(now!==last){last=now;var m=qr(code(now));
